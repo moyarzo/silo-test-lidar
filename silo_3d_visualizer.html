@@ -1,0 +1,1601 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Silo 3D — Visualizador LiDAR</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500&display=swap');
+  :root {
+    --bg:    #dde2e8;
+    --bg1:   #e8ecf0;
+    --bg2:   #cdd3da;
+    --panel: rgba(240,243,246,0.95);
+    --border:rgba(0,0,0,0.12);
+    --green: #0e9e5a;
+    --amber: #c87800;
+    --blue:  #1a6fcc;
+    --red:   #cc2222;
+    --text0: #1a2030;
+    --text1: #445060;
+    --text2: #7a8898;
+    --mono:  'IBM Plex Mono', 'Courier New', monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text0); font-family: var(--mono); overflow: hidden; height: 100vh; }
+
+  #c { display: block; width: 100vw; height: 100vh; }
+
+  /* ── HUD overlay ── */
+  .hud {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    pointer-events: none;
+  }
+
+  /* Header */
+  .hud-header {
+    position: absolute; top: 18px; left: 20px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green);
+         box-shadow: 0 0 8px var(--green); }
+  .hud-title { font-size: 11px; letter-spacing: .12em; color: var(--text1); text-transform: uppercase; }
+
+  /* Metrics panel — top right */
+  .metrics {
+    position: absolute; top: 14px; right: 16px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
+  .metric {
+    background: var(--panel);
+    border: .5px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 22px;
+    min-width: 165px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.10);
+  }
+  .metric-label { font-size: 10px; letter-spacing: .1em; color: var(--text2); text-transform: uppercase; margin-bottom: 6px; }
+  .metric-value { font-size: 34px; font-weight: 400; line-height: 1; }
+  .metric-unit  { font-size: 10px; color: var(--text1); margin-top: 5px; }
+  .g { color: var(--green); }
+  .a { color: var(--amber); }
+  .b { color: var(--blue);  }
+
+  /* Zone badge */
+  .zone {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    background: var(--panel); border: .5px solid var(--border);
+    border-radius: 4px; padding: 5px 14px;
+    font-size: 10px; letter-spacing: .08em; color: var(--text1);
+  }
+  .zone span { font-size: 11px; font-weight: 500; }
+  .zone-r span { color: var(--blue); }
+  .zone-h span { color: var(--amber); }
+
+  /* Fill bar — left side */
+  .fillbar-wrap {
+    position: absolute; left: 16px; top: 50%; transform: translateY(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+  }
+  .fillbar-label { font-size: 9px; color: var(--text2); letter-spacing: .07em; writing-mode: vertical-rl; text-orientation: mixed; transform: rotate(180deg); }
+  .fillbar-track {
+    width: 10px; height: 220px;
+    background: #c0c8d0; border: .5px solid var(--border); border-radius: 5px;
+    overflow: hidden; position: relative; display: flex; flex-direction: column-reverse;
+  }
+  .fillbar-fill-hopper {
+    width: 100%; background: var(--amber); opacity: .7;
+    transition: height .8s cubic-bezier(.4,0,.2,1);
+  }
+  .fillbar-fill-rect {
+    width: 100%; background: var(--green); opacity: .8;
+    transition: height .8s cubic-bezier(.4,0,.2,1);
+  }
+  .fillbar-pct { font-size: 11px; color: var(--text0); }
+  .fillbar-ticks { font-size: 8px; color: var(--text2); display: flex; flex-direction: column; justify-content: space-between; height: 220px; }
+
+  /* Controls panel — bottom */
+  .controls {
+    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+    background: var(--panel); border: .5px solid var(--border); border-radius: 8px;
+    padding: 12px 20px; display: flex; align-items: center; gap: 20px;
+    pointer-events: all;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.12);
+  }
+  .ctrl-label { font-size: 9px; color: var(--text2); letter-spacing: .07em; text-transform: uppercase; margin-bottom: 3px; }
+  input[type=range] {
+    -webkit-appearance: none; appearance: none;
+    width: 160px; height: 3px; border-radius: 2px;
+    background: #b0bac8; outline: none; cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 12px; height: 12px;
+    border-radius: 50%; background: var(--green); cursor: pointer;
+  }
+  .ctrl-val { font-size: 11px; color: var(--text0); min-width: 48px; text-align: right; }
+  .sep { width: .5px; height: 36px; background: var(--border); }
+
+  .toggle-group { display: flex; gap: 6px; }
+  .tog {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .05em;
+    padding: 5px 10px; border-radius: 4px; cursor: pointer;
+    border: .5px solid var(--border); background: transparent; color: var(--text1);
+    transition: all .15s;
+  }
+  .tog.on { border-color: var(--green); color: var(--green); background: rgba(31,201,122,.08); }
+  .tog.on-a { border-color: var(--amber); color: var(--amber); background: rgba(240,160,48,.08); }
+
+  /* Corner info */
+  .corner-info {
+    position: absolute; bottom: 16px; right: 16px;
+    font-size: 9px; color: var(--text2); line-height: 1.8; text-align: right;
+  }
+
+  /* Geometry legend */
+  .legend {
+    position: absolute; bottom: 80px; left: 16px;
+    font-size: 9px; color: var(--text2); line-height: 2;
+  }
+  .legend-dot { display: inline-block; width: 8px; height: 8px; border-radius: 1px; margin-right: 5px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="hud">
+  <!-- Header -->
+  <div class="hud-header">
+    <div class="dot" id="dot"></div>
+    <div class="hud-title">Silo LiDAR · Visualizador 3D</div>
+    <div id="src-badge" style="
+      margin-left:12px; font-size:9px; letter-spacing:.08em; text-transform:uppercase;
+      padding:3px 10px; border-radius:3px; border:.5px solid var(--border);
+      color:var(--text2); background:var(--panel);
+    ">● simulación local</div>
+    <div id="update-badge" style="
+      margin-left:8px; font-size:9px; letter-spacing:.06em;
+      padding:3px 10px; border-radius:3px; border:.5px solid var(--border);
+      color:var(--text2); background:var(--panel);
+    ">— promedio 20 scans · actualiza c/60s</div>
+  </div>
+
+  <!-- Zone badge -->
+  <div class="zone zone-r" id="zone-badge">Zona: <span id="zone-text">rectangular</span></div>
+
+  <!-- Metrics -->
+  <div class="metrics">
+    <div class="metric">
+      <div class="metric-label">Nivel</div>
+      <div class="metric-value g" id="m-nivel">—</div>
+      <div class="metric-unit">metros</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Llenado</div>
+      <div class="metric-value" id="m-pct">—</div>
+      <div class="metric-unit">%</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Volumen</div>
+      <div class="metric-value a" id="m-vol">—</div>
+      <div class="metric-unit">m³</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Masa</div>
+      <div class="metric-value b" id="m-masa">—</div>
+      <div class="metric-unit">toneladas</div>
+    </div>
+  </div>
+
+  <!-- Fill bar left -->
+  <div class="fillbar-wrap">
+    <div class="fillbar-label">LLENADO</div>
+    <div style="display:flex;gap:4px;align-items:flex-end">
+      <div class="fillbar-ticks"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+      <div class="fillbar-track">
+        <div class="fillbar-fill-hopper" id="fb-hopper" style="height:0%"></div>
+        <div class="fillbar-fill-rect"   id="fb-rect"   style="height:0%"></div>
+      </div>
+    </div>
+    <div class="fillbar-pct" id="fb-pct">0%</div>
+  </div>
+
+  <!-- Controls -->
+  <div class="controls">
+    <div>
+      <div class="ctrl-label">Servidor / Silo</div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <input type="text" id="inp-host" value="localhost:8000"
+          style="width:150px;background:var(--bg2);border:.5px solid var(--border);
+                 border-radius:4px;color:var(--text0);font-family:var(--mono);
+                 font-size:11px;padding:5px 8px;outline:none;"
+          placeholder="localhost:8000 o IP:puerto"
+          title="IP y puerto del servidor del silo (ej: 192.168.3.100:8000)"/>
+        <button class="tog" onclick="connectToHost()" style="padding:5px 10px"
+                title="Conectar al servidor indicado">↻</button>
+      </div>
+    </div>
+    <div class="sep"></div>
+    <div>
+      <div class="ctrl-label">Densidad granel</div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <input type="range" id="sl-dens" min="700" max="800" step="1" value="750"
+               oninput="setDensity(+this.value)">
+        <div class="ctrl-val" id="sl-dens-val">750 kg/m³</div>
+      </div>
+    </div>
+    <div class="sep"></div>
+    <div>
+      <div class="ctrl-label">Capas visibles</div>
+      <div class="toggle-group">
+        <button class="tog on"   id="tog-walls"   onclick="toggleLayer('walls')">Paredes</button>
+        <button class="tog on"   id="tog-surface" onclick="toggleLayer('surface')">Superficie</button>
+        <button class="tog on-a" id="tog-points"  onclick="toggleLayer('points')">Puntos LiDAR</button>
+      </div>
+    </div>
+    <div class="sep"></div>
+    <button class="tog" onclick="centerView()" style="padding:5px 14px">⊙ Centrar</button>
+    <div class="sep"></div>
+    <button class="tog" id="btn-registrar" onclick="registrarMedicion()"
+            style="padding:5px 14px; background:rgba(14,158,90,0.12); border-color:#0e9e5a;"
+            title="Guardar medición actual con mesh y cálculos">⊡ Registrar</button>
+    <div class="sep"></div>
+    <button class="tog" onclick="verRegistros()" style="padding:5px 14px"
+            title="Ver historial de mediciones registradas">☰ Registros</button>
+    <div class="sep"></div>
+    <button class="tog" id="btn-live" onclick="toggleLive()" style="padding:5px 14px"
+            title="Conectar al servidor Python para datos reales del sensor">⬤ Datos en vivo</button>
+  </div>
+
+  <!-- Panel de registros -->
+  <div id="panel-registros" style="
+    display:none; position:absolute; top:60px; right:20px;
+    width:420px; max-height:70vh; overflow-y:auto;
+    background:var(--panel); border:.5px solid var(--border);
+    border-radius:8px; padding:16px; z-index:100;
+    box-shadow:0 4px 20px rgba(0,0,0,.15);
+    font-family:var(--mono); font-size:11px;
+  ">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <span style="font-size:13px;color:var(--text0);font-weight:600">Registros de calibración</span>
+      <div style="display:flex;gap:8px">
+        <button class="tog" onclick="exportarRegistros()"
+                style="padding:3px 10px;font-size:10px">↓ Exportar JSON</button>
+        <button class="tog" onclick="document.getElementById('panel-registros').style.display='none'"
+                style="padding:3px 10px;font-size:10px">✕ Cerrar</button>
+      </div>
+    </div>
+    <div id="lista-registros" style="color:var(--text1)">
+      <em style="color:var(--text2)">Sin registros aún. Presiona ⊡ Registrar para guardar una medición.</em>
+    </div>
+  </div>
+  <div class="legend">
+    <div><span class="legend-dot" style="background:#1fc97a;opacity:.35"></span>Paredes silo</div>
+    <div><span class="legend-dot" style="background:#4a9eff;opacity:.8"></span>Superficie producto</div>
+    <div><span class="legend-dot" style="background:#f0a030"></span>Puntos LiDAR</div>
+    <div><span class="legend-dot" style="background:#ff5555;opacity:.5"></span>Sensor LiDAR</div>
+  </div>
+
+  <!-- Corner info -->
+  <div class="corner-info">
+    Rect 3.48×3.48×5.95m<br>
+    Tolva 3.48→2.78m h=0.78m<br>
+    V<sub>total</sub> = 79.7 m³<br>
+    Arrastre · Rueda zoom
+  </div>
+</div>
+
+<script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+<script>
+// ─── Geometría del silo ───────────────────────────────────────────────────────
+const SILO = {
+  rectW:   3.48,   rectH: 5.95,
+  hopH:    0.78,   hopTop: 3.48, hopBot: 2.78,
+  sensorX: -1.19,  sensorY: 0.0,   // montaje 45°: 55cm de pared oeste, centrado N-S
+  ceilOff: 0.28,                    // 28cm del techo a la ventana óptica
+};
+SILO.totalH   = SILO.rectH + SILO.hopH;           // 6.73
+SILO.juncZ    = SILO.hopH;                        // 0.78
+SILO.rectHalf = SILO.rectW / 2;                   // 1.74
+SILO.hopTopH  = SILO.hopTop / 2;                  // 1.74
+SILO.hopBotH  = SILO.hopBot / 2;                  // 1.39
+
+// Volumen tronco de pirámide: h/3*(A1+A2+sqrt(A1*A2))
+function volHopper(h_fill) {
+  const b = SILO.hopBot, t = SILO.hopTop, h = SILO.hopH;
+  if (h_fill <= 0) return 0;
+  if (Math.abs(t - b) < 1e-9) return b * b * h_fill;
+  const coeff = h / (3 * (t - b));
+  const z = Math.min(h_fill, h);
+  return coeff * (Math.pow(b + (t - b) * z / h, 3) - Math.pow(b, 3));
+}
+function volAt(lv) {
+  const A1 = SILO.hopTop ** 2, A2 = SILO.hopBot ** 2;
+  const vHopFull = (SILO.hopH / 3) * (A1 + A2 + Math.sqrt(A1 * A2));
+  if (lv <= SILO.hopH) return volHopper(lv);
+  return vHopFull + SILO.rectW * SILO.rectW * (lv - SILO.hopH);
+}
+const VOL_TOTAL = volAt(SILO.totalH);
+const VOL_HOP_FULL = volAt(SILO.hopH);
+
+// ─── Estado ───────────────────────────────────────────────────────────────────
+let simLevel  = 4.0;
+let density   = 750;
+let seed      = Math.random() * 1000;
+let layers    = { walls: true, surface: true, points: true };
+
+// ─── Three.js setup ───────────────────────────────────────────────────────────
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setClearColor(0xdde2e8, 1);
+
+const scene  = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xdde2e8, 0.025);
+
+const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 200);
+// Cámara enfocada hacia la parte superior del silo donde está el producto
+camera.position.set(10, -4, 9);
+camera.lookAt(0, 0, 5.5);
+
+// Luces
+const ambient = new THREE.AmbientLight(0xffffff, 0.7);
+scene.add(ambient);
+const dirLight = new THREE.DirectionalLight(0x6688bb, 0.6);
+dirLight.position.set(4, -6, 10);
+dirLight.castShadow = true;
+scene.add(dirLight);
+const pointLight = new THREE.PointLight(0x0e9e5a, 1.0, 12);
+pointLight.position.set(0, 0, SILO.totalH + 0.5);
+scene.add(pointLight);
+
+// ─── Construcción de la geometría del silo ────────────────────────────────────
+
+// Helper: crea un panel cuadrilátero (dos triángulos) con material translúcido
+function makeFace(p1, p2, p3, p4, color, opacity) {
+  const geo = new THREE.BufferGeometry();
+  const verts = new Float32Array([
+    ...p1, ...p2, ...p3,
+    ...p3, ...p4, ...p1,
+  ]);
+  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshPhongMaterial({
+    color, opacity, transparent: opacity < 1,
+    side: THREE.DoubleSide, depthWrite: opacity > 0.5,
+  });
+  return new THREE.Mesh(geo, mat);
+}
+
+// Grupo de paredes
+const wallsGroup = new THREE.Group();
+
+function buildSiloWalls() {
+  wallsGroup.clear();
+
+  const hw = SILO.rectHalf;
+  const hb = SILO.hopBotH;
+  const ht = SILO.hopTopH;
+  const Zj = SILO.juncZ;
+  const Zt = SILO.totalH;
+  const wallColor  = 0x7090b8;
+  const wallOpacity = 0.40;
+  const hopColor   = 0x5a7898;
+
+  // ── Cuerpo rectangular — 4 caras laterales ──
+  // Norte (y = +hw)
+  wallsGroup.add(makeFace([-hw, hw, Zj],[hw, hw, Zj],[hw, hw, Zt],[-hw, hw, Zt], wallColor, wallOpacity));
+  // Sur (y = -hw)
+  wallsGroup.add(makeFace([-hw,-hw, Zj],[hw,-hw, Zj],[hw,-hw, Zt],[-hw,-hw, Zt], wallColor, wallOpacity));
+  // Este (x = +hw)
+  wallsGroup.add(makeFace([hw,-hw, Zj],[hw, hw, Zj],[hw, hw, Zt],[hw,-hw, Zt], wallColor, wallOpacity));
+  // Oeste (x = -hw)
+  wallsGroup.add(makeFace([-hw,-hw, Zj],[-hw, hw, Zj],[-hw, hw, Zt],[-hw,-hw, Zt], wallColor, wallOpacity));
+  // Techo
+  wallsGroup.add(makeFace([-hw,-hw, Zt],[hw,-hw, Zt],[hw, hw, Zt],[-hw, hw, Zt], 0x90aac8, 0.35));
+
+  // ── Tolva troncopiramidal — 4 caras inclinadas ──
+  // Norte
+  wallsGroup.add(makeFace([-ht, ht, Zj],[ht, ht, Zj],[hb, hb, 0],[-hb, hb, 0], hopColor, wallOpacity));
+  // Sur
+  wallsGroup.add(makeFace([-ht,-ht, Zj],[ht,-ht, Zj],[hb,-hb, 0],[-hb,-hb, 0], hopColor, wallOpacity));
+  // Este
+  wallsGroup.add(makeFace([ht,-ht, Zj],[ht, ht, Zj],[hb, hb, 0],[hb,-hb, 0], hopColor, wallOpacity));
+  // Oeste
+  wallsGroup.add(makeFace([-ht,-ht, Zj],[-ht, ht, Zj],[-hb, hb, 0],[-hb,-hb, 0], hopColor, wallOpacity));
+
+  // ── Wireframe sobre las paredes (bordes del silo) ──
+  const edgeMat = new THREE.LineBasicMaterial({ color: 0x2255aa, linewidth: 1.5 });
+  const edges = [
+    // Aristas verticales del cuerpo
+    [[-hw,-hw,Zj],[-hw,-hw,Zt]],[[ hw,-hw,Zj],[ hw,-hw,Zt]],
+    [[ hw, hw,Zj],[ hw, hw,Zt]],[[-hw, hw,Zj],[-hw, hw,Zt]],
+    // Cuadrado base del cuerpo
+    [[-hw,-hw,Zj],[ hw,-hw,Zj]],[[ hw,-hw,Zj],[ hw, hw,Zj]],
+    [[ hw, hw,Zj],[-hw, hw,Zj]],[[-hw, hw,Zj],[-hw,-hw,Zj]],
+    // Cuadrado techo
+    [[-hw,-hw,Zt],[ hw,-hw,Zt]],[[ hw,-hw,Zt],[ hw, hw,Zt]],
+    [[ hw, hw,Zt],[-hw, hw,Zt]],[[-hw, hw,Zt],[-hw,-hw,Zt]],
+    // Aristas de la tolva (inclinadas)
+    [[-ht,-ht,Zj],[-hb,-hb,0]],[[ ht,-ht,Zj],[ hb,-hb,0]],
+    [[ ht, ht,Zj],[ hb, hb,0]],[[-ht, ht,Zj],[-hb, hb,0]],
+    // Cuadrado base inferior tolva
+    [[-hb,-hb,0],[ hb,-hb,0]],[[ hb,-hb,0],[ hb, hb,0]],
+    [[ hb, hb,0],[-hb, hb,0]],[[-hb, hb,0],[-hb,-hb,0]],
+  ];
+  edges.forEach(([a, b]) => {
+    const g = new THREE.BufferGeometry().setFromPoints(
+      [new THREE.Vector3(...a), new THREE.Vector3(...b)]);
+    wallsGroup.add(new THREE.Line(g, edgeMat));
+  });
+
+  // ── Sensor LiDAR (esfera verde) ──
+  const sensorZ = SILO.totalH - SILO.ceilOff;  // 6.73 - 0.28 = 6.45m
+  const sg = new THREE.SphereGeometry(0.08, 12, 12);
+  const sm = new THREE.MeshPhongMaterial({ color: 0x1fc97a, emissive: 0x1fc97a, emissiveIntensity: .5 });
+  const sp = new THREE.Mesh(sg, sm);
+  sp.position.set(SILO.sensorX, SILO.sensorY, sensorZ);
+  wallsGroup.add(sp);
+  // Halo del sensor
+  const rl = new THREE.PointLight(0x1fc97a, .6, 2);
+  rl.position.copy(sp.position);
+  wallsGroup.add(rl);
+
+  scene.add(wallsGroup);
+}
+buildSiloWalls();
+
+// ─── Superficie del producto (malla interpolada) ──────────────────────────────
+let surfaceMesh = null;
+
+// Estado del modo de operación
+// +1 = llenando (cono positivo), -1 = vaciando (embudo negativo), 0 = estático
+let fillMode    = 0;
+let prevLevel   = 4.0;
+let modeTimeout = null;
+
+// Ángulo de reposo del trigo: ~27°. La altura del cono/embudo depende del radio
+// y del ángulo: h_cone = R * tan(angulo_reposo)
+const REPOSE_ANGLE_DEG = 27;                          // grados — típico trigo/maíz
+const REPOSE_TAN       = Math.tan(REPOSE_ANGLE_DEG * Math.PI / 180);  // ≈ 0.51
+
+// Intensidad visible del cono (0=plano, 1=ángulo de reposo completo)
+// Se anima suavemente al cambiar de modo
+let coneIntensity = 0.0;
+let coneTarget    = 0.0;
+
+// ─── Estado de acoplamiento (caking/bridging) ─────────────────────────────────
+// El acoplamiento se modela como una capa de material adherido a una o más
+// paredes, que queda por encima del nivel real del producto libre central.
+// Forma: rampa lineal desde la pared hacia el centro — máxima en la pared,
+// cero a partir de la "profundidad de acoplamiento" (~ 30-40% del ancho del silo).
+
+let bridgingIntensity = 0.0;  // 0 = sin acoplamiento, 1 = máximo
+let bridgeWalls = { N: true, S: true, E: true, W: true };  // paredes afectadas
+let bridgeMesh  = null;   // geometría 3D del material adherido (color magenta)
+
+// Altura máxima del acoplamiento sobre el nivel nominal (metros)
+// En la realidad puede ser 0.5–2.0m según humedad y tipo de material
+const BRIDGE_MAX_HEIGHT = 1.8;
+
+// Profundidad de penetración del acoplamiento desde la pared (fracción del semilado)
+const BRIDGE_DEPTH_FRAC = 0.45;  // afecta hasta el 45% del semilado desde la pared
+
+function bridgingFn(nx, ny) {
+  // Calcula la elevación adicional Z debida al acoplamiento en el punto (nx, ny)
+  // nx, ny: coordenadas normalizadas [-1, 1] (1 = borde del silo)
+  if (bridgingIntensity < 0.001) return 0;
+
+  const W = SILO.rectW / 2;   // semilado real = 1.74m
+  const maxH  = BRIDGE_MAX_HEIGHT * bridgingIntensity;
+  const depth = BRIDGE_DEPTH_FRAC;  // fracción desde la pared
+
+  // Para cada pared activa, calcular la contribución en este punto.
+  // La forma es una rampa que va de maxH en la pared (|n|=1) a 0 en |n|=1-depth
+  // Ejemplo pared Norte (ny = +1): contribución = maxH * ramp(ny)
+  //   ramp(t) = max(0, (t - (1-depth)) / depth)  para t en [0,1]
+
+  function wallContrib(coord, active) {
+    if (!active) return 0;
+    const absC = Math.abs(coord);
+    const ramp = Math.max(0, (absC - (1 - depth)) / depth);
+    // Suavizar con curva cúbica para transición más natural
+    return maxH * ramp * ramp * (3 - 2 * ramp);
+  }
+
+  // Aplicar solo a la pared correspondiente según signo de nx / ny
+  const contribN = (ny > 0) ? wallContrib(ny, bridgeWalls.N) : 0;
+  const contribS = (ny < 0) ? wallContrib(ny, bridgeWalls.S) : 0;
+  const contribE = (nx > 0) ? wallContrib(nx, bridgeWalls.E) : 0;
+  const contribW = (nx < 0) ? wallContrib(nx, bridgeWalls.W) : 0;
+
+  // Tomar el máximo de todas las paredes activas (no sumar — físicamente
+  // el material no puede estar dos veces en el mismo punto)
+  return Math.max(contribN, contribS, contribE, contribW);
+}
+
+function noiseFn(nx, ny) {
+  const s = seed;
+  const H = SILO.totalH;
+  // Rugosidad de fondo (textura aleatoria del granel)
+  const roughness = (
+      H * 0.012 * Math.sin(nx * 5.3 + ny * 4.7 + s * 0.5)
+    + H * 0.006 * Math.cos(nx * 9.1 - ny * 7.8 + s * 1.7)
+    + H * 0.004 * Math.sin(nx * 13.2 + ny * 11.5 + s * 0.9)
+  );
+
+  // Radio normalizado (0=centro, 1=borde del silo)
+  const r = Math.sqrt(nx * nx + ny * ny);
+
+  // Altura del silo en la zona actual
+  const W    = SILO.rectW / 2;
+  const rAbs = r * W;   // radio real en metros desde el centro
+
+  // Perfil del cono/embudo:
+  //   Llenando  (+): montículo positivo en el centro → z_cone = +amplitude * (1 - r/R_max)
+  //   Vaciando  (-): embudo negativo en el centro    → z_cone = -amplitude * (1 - r/R_max)
+  // Forma: gaussiana con ancho = 40% del radio del silo, para un cono suave y realista
+  const R_silo     = SILO.rectW / 2;           // 1.74m
+  const coneHeight = R_silo * REPOSE_TAN;      // altura máxima del cono = ~0.89m
+  const sigma      = R_silo * 0.55;            // ancho de la campana
+  const gaussShape = Math.exp(-(rAbs * rAbs) / (2 * sigma * sigma));
+  const coneTerm   = coneIntensity * coneHeight * gaussShape;
+
+  // Acoplamiento en paredes
+  const bridgeTerm = bridgingFn(nx, ny);
+
+  return roughness + coneTerm + bridgeTerm;
+}
+
+// Actualizar el modo de llenado/vaciado según dirección del slider
+function updateFillMode(newLevel) {
+  const delta = newLevel - prevLevel;
+
+  if (Math.abs(delta) > 0.005) {
+    if (delta > 0) {
+      fillMode   = 1;   // llenando
+      coneTarget = 1.0;
+    } else {
+      fillMode   = -1;  // vaciando
+      coneTarget = -1.0;
+    }
+  }
+  prevLevel = newLevel;
+
+  // Volver a estático después de 1.2s sin mover el slider
+  clearTimeout(modeTimeout);
+  modeTimeout = setTimeout(() => {
+    fillMode   = 0;
+    coneTarget = 0.0;
+  }, 1200);
+
+  // (modo llenado/vaciado removido)
+}
+
+function updateModeIndicator() {
+  // Badge de modo removido — función vacía mantenida por compatibilidad
+}
+
+function sideAtZ(z) {
+  if (z >= SILO.juncZ) return SILO.rectW;
+  const b = SILO.hopBot, t = SILO.hopTop;
+  return b + (t - b) * Math.max(0, z) / SILO.hopH;
+}
+
+function buildSurface(level) {
+  if (surfaceMesh) { scene.remove(surfaceMesh); surfaceMesh.geometry.dispose(); surfaceMesh.material.dispose(); }
+
+  const GRID = 48;
+  const hw = sideAtZ(level) / 2;
+
+  const positions = [];
+  const colors    = [];
+  const indices   = [];
+
+  const W = SILO.rectW / 2;
+
+  for (let j = 0; j <= GRID; j++) {
+    for (let i = 0; i <= GRID; i++) {
+      const u = i / GRID, v = j / GRID;
+      const x = -hw + u * hw * 2;
+      const y = -hw + v * hw * 2;
+      const nx = x / W, ny = y / W;
+
+      const z = Math.max(0.01, Math.min(SILO.totalH - 0.01, level + noiseFn(nx, ny)));
+
+      positions.push(x, y, z);
+
+      // Color según origen del punto:
+      //   zona acoplada (cerca de paredes con bridging) → magenta/rosado
+      //   cima del cono (+) → ocre cálido
+      //   nivel medio   (0) → verde-teal
+      //   fondo embudo  (-) → azul frío
+      const bz = bridgingFn(nx, ny);
+      const bridgeFrac = Math.min(1, bz / (BRIDGE_MAX_HEIGHT * 0.5 + 0.001));
+
+      const dz   = (z - level) / (SILO.rectW * REPOSE_TAN + 0.01);
+      const tPos = Math.max(0, Math.min(1, dz * 1.5 + 0.5));
+      // Gradiente base: azul → teal → ocre
+      let r2  = 0.15 + tPos * (0.60 - 0.15);
+      let g2  = 0.35 + tPos * (0.50 - 0.35);
+      let b2  = 0.65 - tPos * (0.65 - 0.15);
+
+      // Mezclar con color de acoplamiento (magenta rojizo)
+      if (bridgeFrac > 0.05) {
+        r2 = r2 + bridgeFrac * (0.75 - r2);
+        g2 = g2 + bridgeFrac * (0.15 - g2);
+        b2 = b2 + bridgeFrac * (0.45 - b2);
+      }
+      colors.push(r2, g2, b2);
+    }
+  }
+
+  for (let j = 0; j < GRID; j++) {
+    for (let i = 0; i < GRID; i++) {
+      const a = j * (GRID + 1) + i;
+      const b = a + 1;
+      const c = a + (GRID + 1);
+      const d = c + 1;
+      indices.push(a, b, d, a, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute('color',    new THREE.BufferAttribute(new Float32Array(colors), 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const mat = new THREE.MeshPhongMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.88,
+    shininess: 60,
+  });
+  surfaceMesh = new THREE.Mesh(geo, mat);
+  scene.add(surfaceMesh);
+}
+
+// ─── Nube de puntos LiDAR simulados ──────────────────────────────────────────
+let cloudMesh = null;
+
+function buildCloud(level) {
+  if (cloudMesh) { scene.remove(cloudMesh); cloudMesh.geometry.dispose(); cloudMesh.material.dispose(); }
+
+  const N   = 1200;
+  const hw  = sideAtZ(level) / 2;
+  const W   = SILO.rectW / 2;
+  const pts = [];
+  const col = [];
+
+  const rng = () => Math.random();
+
+  for (let i = 0; i < N; i++) {
+    const x = -hw + rng() * hw * 2;
+    const y = -hw + rng() * hw * 2;
+    const nx = x / W, ny = y / W;
+
+    // Ruido de medición ~5mm
+    const noise = (rng() - 0.5) * 0.01;
+    const z = Math.max(0.01, Math.min(SILO.totalH - 0.01, level + noiseFn(nx, ny) + noise));
+
+    pts.push(x, y, z);
+
+    // Color ámbar-naranja (como retroreflectores LiDAR)
+    const jitter = rng() * 0.15;
+    col.push(0.95 + jitter * 0.05, 0.60 + jitter * 0.1, 0.10 + jitter * 0.05);
+  }
+
+  // Outliers (~2%)
+  for (let i = 0; i < 24; i++) {
+    const x = (-hw + rng() * hw * 2) * 0.9;
+    const y = (-hw + rng() * hw * 2) * 0.9;
+    pts.push(x, y, level + 0.3 + rng() * (SILO.totalH - level - 0.3));
+    col.push(1, 0.3, 0.3);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pts), 3));
+  geo.setAttribute('color',    new THREE.BufferAttribute(new Float32Array(col), 3));
+  cloudMesh = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.045, vertexColors: true }));
+  scene.add(cloudMesh);
+}
+
+// ─── Plano del nivel (línea horizontal en las paredes) ───────────────────────
+let levelPlane = null;
+
+function buildLevelIndicator(level) {
+  if (levelPlane) { scene.remove(levelPlane); levelPlane.geometry.dispose(); }
+
+  const hw = sideAtZ(level) / 2 + 0.02;
+  const pts = [
+    [-hw,-hw,level],[hw,-hw,level],[hw,hw,level],
+    [-hw,hw,level],[-hw,-hw,level]
+  ].map(p => new THREE.Vector3(...p));
+
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  const mat = new THREE.LineBasicMaterial({ color: 0x4a9eff, linewidth: 1.5, transparent: true, opacity: 0.6 });
+  levelPlane = new THREE.Line(geo, mat);
+  scene.add(levelPlane);
+}
+
+// ─── Producto sólido debajo de la superficie ─────────────────────────────────
+let productSolid = null;
+
+function buildProductSolid(level) {
+  if (productSolid) { scene.remove(productSolid); productSolid.geometry.dispose(); productSolid.material.dispose(); }
+
+  // Fondo sólido (tolva + cuerpo hasta el nivel)
+  const geo = new THREE.BufferGeometry();
+  const verts = [];
+  const GRID = 32;
+
+  const addQuad = (p1, p2, p3, p4) => {
+    verts.push(...p1,...p2,...p3, ...p3,...p4,...p1);
+  };
+
+  const hw = sideAtZ(level) / 2;
+
+  // Base inferior de la tolva
+  const hb = SILO.hopBotH;
+  addQuad([-hb,-hb,0.01],[hb,-hb,0.01],[hb,hb,0.01],[-hb,hb,0.01]);
+
+  // Cara sólida delantera (y = -hw, de Z=0 a Z=level)
+  if (level <= SILO.juncZ) {
+    // Solo en la tolva
+    addQuad([-hw,-hw,level],[hw,-hw,level],[hb,-hb,0],[-hb,-hb,0]);
+    addQuad([-hw,-hw,level],[-hw,hw,level],[-hb,hb,0],[-hb,-hb,0]);
+    addQuad([hw,-hw,level],[hw,hw,level],[hb,hb,0],[hb,-hb,0]);
+    addQuad([hw,hw,level],[-hw,hw,level],[-hb,hb,0],[hb,hb,0]);
+  } else {
+    // Tolva completa + cuerpo hasta el nivel
+    const ht = SILO.hopTopH, Zj = SILO.juncZ;
+    // Caras de la tolva (completas)
+    addQuad([-ht,-ht,Zj],[ht,-ht,Zj],[hb,-hb,0],[-hb,-hb,0]);
+    addQuad([-ht,-ht,Zj],[-ht,ht,Zj],[-hb,hb,0],[-hb,-hb,0]);
+    addQuad([ht,-ht,Zj],[ht,ht,Zj],[hb,hb,0],[hb,-hb,0]);
+    addQuad([ht,ht,Zj],[-ht,ht,Zj],[-hb,hb,0],[hb,hb,0]);
+    // Caras laterales del cuerpo hasta nivel
+    const rh = SILO.rectHalf;
+    addQuad([-rh,-rh,Zj],[rh,-rh,Zj],[rh,-rh,level],[-rh,-rh,level]);
+    addQuad([-rh,-rh,Zj],[-rh,rh,Zj],[-rh,rh,level],[-rh,-rh,level]);
+    addQuad([rh,-rh,Zj],[rh,rh,Zj],[rh,rh,level],[rh,-rh,level]);
+    addQuad([rh,rh,Zj],[-rh,rh,Zj],[-rh,rh,level],[rh,rh,level]);
+  }
+
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshPhongMaterial({
+    color: 0xc8a060, transparent: true, opacity: 0.38,
+    side: THREE.DoubleSide, depthWrite: false,
+  });
+  productSolid = new THREE.Mesh(geo, mat);
+  scene.add(productSolid);
+}
+
+// ─── Geometría 3D del material acoplado en paredes ───────────────────────────
+function buildBridgingGeometry(level) {
+  if (bridgeMesh) { scene.remove(bridgeMesh); bridgeMesh.geometry.dispose(); bridgeMesh.material.dispose(); bridgeMesh = null; }
+  if (bridgingIntensity < 0.01) return;
+
+  const verts  = [];
+  const cols   = [];
+  const GRID   = 30;
+  const hw     = SILO.rectHalf;   // 1.74m
+  const maxH   = BRIDGE_MAX_HEIGHT * bridgingIntensity;
+  const depth  = BRIDGE_DEPTH_FRAC * hw;  // metros desde la pared
+
+  // Para cada pared activa construir una franja de material adherido.
+  // La franja es una malla que va desde la pared hacia el interior,
+  // con Z_top = level + rampa, Z_bottom = level (superficie libre).
+
+  const addBridgeStrip = (wallAxis, wallSign, active) => {
+    if (!active) return;
+    for (let i = 0; i < GRID; i++) {
+      for (let j = 0; j < GRID; j++) {
+        // u: coordenada a lo largo de la pared [−hw, +hw]
+        // v: penetración desde la pared hacia el centro [0, depth]
+        const u0 = -hw + (i / GRID) * hw * 2;
+        const u1 = -hw + ((i+1) / GRID) * hw * 2;
+        const v0 = j / GRID * depth;
+        const v1 = (j+1) / GRID * depth;
+
+        const ramp = (t) => {
+          const frac = (depth - t) / depth;  // 1 en pared, 0 en borde interior
+          return maxH * frac * frac * (3 - 2 * frac);
+        };
+
+        const h00 = ramp(v0), h01 = ramp(v1);
+        const h10 = ramp(v0), h11 = ramp(v1);
+
+        // Posición 3D: wallAxis = 'x' o 'y', wallSign = +1 o -1
+        function mkPt(u, v, h) {
+          const wallPos = wallSign * hw;
+          const innerPos = wallSign * (hw - v);
+          if (wallAxis === 'y') return [u, innerPos, level + h];
+          else                  return [innerPos, u, level + h];
+        }
+
+        const p00 = mkPt(u0, v0, h00);
+        const p10 = mkPt(u1, v0, h10);
+        const p01 = mkPt(u0, v1, h01);
+        const p11 = mkPt(u1, v1, h11);
+
+        // Dos triángulos por celda
+        verts.push(...p00,...p10,...p11, ...p00,...p11,...p01);
+
+        // Color: magenta rojizo, más intenso en la pared, más pálido en el borde
+        for (let k = 0; k < 6; k++) {
+          const isWallSide = (k < 3) ? (v0 < depth * 0.3) : (v0 < depth * 0.3);
+          cols.push(0.78, 0.18, 0.42);
+        }
+      }
+    }
+  };
+
+  addBridgeStrip('y', +1, bridgeWalls.N);
+  addBridgeStrip('y', -1, bridgeWalls.S);
+  addBridgeStrip('x', +1, bridgeWalls.E);
+  addBridgeStrip('x', -1, bridgeWalls.W);
+
+  if (verts.length === 0) return;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));
+  geo.setAttribute('color',    new THREE.BufferAttribute(new Float32Array(cols), 3));
+  geo.computeVertexNormals();
+  bridgeMesh = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({
+    vertexColors: true, side: THREE.DoubleSide,
+    transparent: true, opacity: 0.82, shininess: 30,
+  }));
+  scene.add(bridgeMesh);
+}
+
+// ─── Acoplamiento desactivado en modo real ───────────────────────────────────
+function updateBridgingStats() {}
+function setBridging(v) {}
+function toggleBridgeWall(w) {}
+
+function rebuild() {
+  buildCloud(simLevel);
+  buildLevelIndicator(simLevel);
+  buildBridgingGeometry(simLevel);
+  // Limpiar superficie si existe
+  if (surfaceMesh) { scene.remove(surfaceMesh); surfaceMesh.geometry.dispose(); surfaceMesh.material.dispose(); surfaceMesh = null; }
+  // Limpiar producto sólido si existe
+  if (productSolid) { scene.remove(productSolid); productSolid.geometry.dispose(); productSolid.material.dispose(); productSolid = null; }
+  updateHUD();
+}
+
+function updateHUD() {
+  const vol    = volAt(simLevel);
+  const pct    = (vol / VOL_TOTAL * 100);
+  const mass   = vol * density / 1000;
+  const zone   = simLevel <= SILO.juncZ ? 'hopper' : 'rectangular';
+  const hopPct = Math.min(pct, (VOL_HOP_FULL / VOL_TOTAL * 100));
+  const rectPct = Math.max(0, pct - hopPct);
+  const totalPct = pct;
+
+  document.getElementById('m-nivel').textContent = simLevel.toFixed(3);
+  document.getElementById('m-pct').textContent   = pct.toFixed(1);
+  document.getElementById('m-vol').textContent   = vol.toFixed(2);
+  document.getElementById('m-masa').textContent  = mass.toFixed(2);
+  document.getElementById('fb-pct').textContent  = pct.toFixed(1) + '%';
+  document.getElementById('fb-rect').style.height   = rectPct.toFixed(1) + '%';
+  document.getElementById('fb-hopper').style.height = hopPct.toFixed(1) + '%';
+
+  const badge = document.getElementById('zone-badge');
+  const zt    = document.getElementById('zone-text');
+  if (zone === 'hopper') {
+    badge.className = 'zone zone-h';
+    zt.textContent  = 'tolva (tronco pirámide)';
+  } else {
+    badge.className = 'zone zone-r';
+    zt.textContent  = 'rectangular';
+  }
+}
+
+function setDensity(v) {
+  density = v;
+  document.getElementById('sl-dens-val').textContent = v + ' kg/m³';
+  updateHUD();
+}
+
+// El nivel solo se actualiza desde datos reales del sensor
+// No hay slider manual en este modo
+
+// Vista centrada — coincide con la posición de la imagen de referencia:
+// ligeramente desde arriba y desde el frente-costado derecho
+const DEFAULT_SPH = { theta: -0.4, phi: 0.55, r: 15 };
+function centerView() {
+  const steps = 50;
+  let step = 0;
+  const fromTheta = sph.theta, fromPhi = sph.phi, fromR = sph.r;
+  const toTheta = DEFAULT_SPH.theta, toPhi = DEFAULT_SPH.phi, toR = DEFAULT_SPH.r;
+  function ease(t) { return t < 0.5 ? 2*t*t : -1+(4-2*t)*t; }
+  function animStep() {
+    step++;
+    const e = ease(step / steps);
+    sph.theta = fromTheta + (toTheta - fromTheta) * e;
+    sph.phi   = fromPhi   + (toPhi   - fromPhi)   * e;
+    sph.r     = fromR     + (toR     - fromR)     * e;
+    updCam();
+    if (step < steps) requestAnimationFrame(animStep);
+  }
+  animStep();
+}
+function toggleLayer(name) {
+  layers[name] = !layers[name];
+  const btn = document.getElementById('tog-' + name);
+  const isOn = layers[name];
+  if (name === 'points') {
+    btn.className = isOn ? 'tog on-a' : 'tog';
+  } else {
+    btn.className = isOn ? 'tog on' : 'tog';
+  }
+  if (name === 'walls')   wallsGroup.visible   = isOn;
+  if (name === 'surface') {
+    if (surfaceMesh) surfaceMesh.visible = isOn;
+    if (levelPlane)  levelPlane.visible  = isOn;
+  }
+  if (name === 'points')  { if (cloudMesh) cloudMesh.visible = isOn; }
+}
+
+// ─── Cámara — órbita ──────────────────────────────────────────────────────────
+let drag = false, ox = 0, oy = 0;
+let sph  = { theta: -0.5, phi: 0.75, r: 16 };
+
+function updCam() {
+  // Coordenadas esféricas → cartesianas
+  // theta=0  → cámara en eje +Y (frente del silo)
+  // theta>0  → gira hacia la derecha
+  // phi=0    → cámara justo arriba (vista cenital)
+  // phi=PI/2 → cámara al nivel del silo (vista lateral)
+  camera.position.set(
+    sph.r * Math.sin(sph.phi) * Math.sin(sph.theta),
+    sph.r * Math.sin(sph.phi) * Math.cos(sph.theta),
+    sph.r * Math.cos(sph.phi)
+  );
+  camera.lookAt(0, 0, SILO.totalH * 0.75);  // mirar hacia 3/4 del silo (zona del producto)
+  camera.up.set(0, 0, 1);   // Z hacia arriba — silo siempre erguido
+}
+updCam();
+
+canvas.addEventListener('mousedown', e => { drag = true; ox = e.clientX; oy = e.clientY; canvas.style.cursor = 'grabbing'; });
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  sph.theta += (e.clientX - ox) * 0.007;
+  sph.phi    = Math.max(0.15, Math.min(Math.PI * 0.85, sph.phi + (e.clientY - oy) * 0.007));
+  ox = e.clientX; oy = e.clientY;
+  updCam();
+});
+window.addEventListener('mouseup', () => { drag = false; canvas.style.cursor = 'default'; });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  sph.r = Math.max(2.5, Math.min(30, sph.r * (e.deltaY > 0 ? 1.08 : 0.93)));
+  updCam();
+}, { passive: false });
+
+// Touch
+let touches = [];
+canvas.addEventListener('touchstart', e => { touches = [...e.touches]; });
+canvas.addEventListener('touchmove', e => {
+  if (e.touches.length === 1 && touches.length === 1) {
+    sph.theta += (e.touches[0].clientX - touches[0].clientX) * 0.007;
+    sph.phi    = Math.max(0.15, Math.min(Math.PI * 0.85, sph.phi + (e.touches[0].clientY - touches[0].clientY) * 0.007));
+    updCam();
+  }
+  touches = [...e.touches];
+}, { passive: true });
+
+// ─── Resize ───────────────────────────────────────────────────────────────────
+function resize() {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ─── Animación suave del punto de luz del sensor y del cono ──────────────────
+let t = 0;
+function animate() {
+  requestAnimationFrame(animate);
+  t += 0.016;
+  pointLight.intensity = 1.0 + Math.sin(t * 2.1) * 0.2;
+
+  // Animar suavemente la intensidad del cono hacia el objetivo
+  const diff = coneTarget - coneIntensity;
+  if (Math.abs(diff) > 0.001) {
+    coneIntensity += diff * 0.08;
+  }
+
+  renderer.render(scene, camera);
+}
+
+// ─── Host configurable ───────────────────────────────────────────────────────
+// Permite conectar a cualquier servidor de silo desde el visualizador
+let currentHost = location.host || 'localhost:8000';
+
+function connectToHost() {
+  const inp = document.getElementById('inp-host');
+  const host = inp.value.trim();
+  if (!host) return;
+  currentHost = host;
+  console.log(`[Host] Cambiando a: ${currentHost}`);
+  if (liveMode) {
+    stopLive();
+    setTimeout(() => startLive(), 300);
+  }
+}
+
+// Inicializar el campo con el host actual
+document.addEventListener('DOMContentLoaded', () => {
+  const inp = document.getElementById('inp-host');
+  if (inp) inp.value = currentHost;
+});
+
+// Permitir Enter en el campo de host
+document.getElementById && setTimeout(() => {
+  const inp = document.getElementById('inp-host');
+  if (inp) inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') connectToHost();
+  });
+}, 100);
+// Más confiable que WebSocket en Edge/Windows para entregas periódicas
+let pollingTimer    = null;
+let publishInterval = 60;  // segundos, se actualiza desde el servidor
+
+function startPolling(intervalSecs) {
+  stopPolling();
+  publishInterval = intervalSecs || 60;
+  console.log(`[Poll] Iniciando polling cada ${publishInterval}s`);
+
+  // Primera carga inmediata
+  fetchLatestData();
+
+  // Luego cada publishInterval segundos
+  pollingTimer = setInterval(fetchLatestData, publishInterval * 1000);
+}
+
+function stopPolling() {
+  if (pollingTimer) { clearInterval(pollingTimer); pollingTimer = null; }
+}
+
+function fetchLatestData() {
+  const url = `http://${currentHost}/api/scan`;
+  console.log(`[Poll] Solicitando datos de ${url}...`);
+  fetch(url)
+    .then(r => r.json())
+    .then(json => {
+      if (json.status === 'ok' && json.data && json.data.type === 'measurement') {
+        console.log(`[Poll] Datos recibidos: nivel=${json.data.level_m}m`);
+        json.data.publish_interval = publishInterval;
+        json.data.next_update_in   = publishInterval;
+        applyLiveData(json.data);
+      } else {
+        console.warn('[Poll] Sin datos disponibles:', json.status);
+      }
+    })
+    .catch(e => console.error(`[Poll] Error conectando a ${currentHost}:`, e));
+}
+// El visualizador puede funcionar en dos modos:
+//   SIMULACIÓN : datos generados localmente (JavaScript). Funciona abriendo
+//                el HTML directamente como archivo, sin servidor Python.
+//   EN VIVO    : datos reales del sensor recibidos via WebSocket desde el
+//                servidor Python (python main.py --real).
+//                Requiere que el HTML esté siendo servido por el servidor
+//                en http://localhost:8000/3d
+
+let liveMode   = false;
+let liveWs     = null;
+let liveReconnectTimer = null;
+let lastLiveTs = 0;
+
+function toggleLive() {
+  if (liveMode) {
+    stopLive();
+  } else {
+    startLive();
+  }
+}
+
+function startLive() {
+  if (location.protocol === 'file:') {
+    const h = document.getElementById('inp-host').value.trim() || 'localhost:8000';
+    currentHost = h;
+  }
+  liveMode = true;
+  setLiveUI(true);
+  fetch(`http://${currentHost}/api/config`)
+    .then(r => r.json())
+    .then(cfg => {
+      const interval = cfg.publish_interval || 60;
+      console.log(`[Live] Conectado a ${currentHost} — intervalo: ${interval}s`);
+      startPolling(interval);
+      connectWs();
+    })
+    .catch(() => {
+      console.warn(`[Live] No se pudo obtener config de ${currentHost}, usando 60s`);
+      startPolling(60);
+      connectWs();
+    });
+}
+
+function stopLive() {
+  liveMode = false;
+  setLiveUI(false);
+  stopPolling();
+  if (liveWs) {
+    liveWs.onclose = null;
+    liveWs.close();
+    liveWs = null;
+  }
+  clearTimeout(liveReconnectTimer);
+}
+
+function setLiveUI(on) {
+  const btn   = document.getElementById('btn-live');
+  const badge = document.getElementById('src-badge');
+  const dot   = document.getElementById('dot');
+  if (on) {
+    btn.className   = 'tog on';
+    btn.textContent = '⬤ En vivo';
+  } else {
+    btn.className   = 'tog';
+    btn.textContent = '⬤ Datos en vivo';
+    badge.textContent = '● simulación local';
+    badge.style.color = 'var(--text2)';
+    badge.style.borderColor = 'var(--border)';
+    dot.style.background = 'var(--green)';
+    dot.style.boxShadow  = '0 0 8px var(--green)';
+  }
+}
+
+function connectWs() {
+  if (!liveMode) return;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const url   = `${proto}://${currentHost}/ws`;
+  const badge = document.getElementById('src-badge');
+  const dot   = document.getElementById('dot');
+
+  badge.textContent = '○ conectando…';
+  badge.style.color = 'var(--text2)';
+
+  liveWs = new WebSocket(url);
+
+  liveWs.onopen = () => {
+    badge.textContent   = '● sensor en vivo';
+    badge.style.color   = '#0e9e5a';
+    badge.style.borderColor = '#0e9e5a';
+    dot.style.background = '#0e9e5a';
+    dot.style.boxShadow  = '0 0 8px #0e9e5a';
+    console.log('[WS] Conectado — esperando datos...');
+  };
+
+  liveWs.onclose = (e) => {
+    if (!liveMode) return;
+    badge.textContent   = '○ reconectando…';
+    badge.style.color   = '#c87800';
+    badge.style.borderColor = '#c87800';
+    dot.style.background = '#c87800';
+    console.log(`[WS] Desconectado (code=${e.code}) — reconectando en 2s...`);
+    liveReconnectTimer = setTimeout(connectWs, 2000);
+  };
+
+  liveWs.onerror = (e) => {
+    console.error('[WS] Error:', e);
+    liveWs.close();
+  };
+
+  liveWs.onmessage = (e) => {
+    const d = JSON.parse(e.data);
+    console.log(`[WS] Recibido type=${d.type}`, d.next_update_in !== undefined ? `next=${d.next_update_in}s` : '');
+    if (d.type === 'measurement') {
+      applyLiveData(d);
+    } else if (d.type === 'ping') {
+      if (d.next_update_in !== undefined && waitingForData && d.next_update_in > 5) {
+        waitingForData = false;
+        updateCountdown(d.next_update_in, d.publish_interval);
+      }
+    }
+  };
+}
+
+function applyLiveData(d) {
+  // ── Actualizar métricas ──────────────────────────────────────────────────
+  document.getElementById('m-nivel').textContent = d.level_m.toFixed(3);
+  document.getElementById('m-pct').textContent   = d.fill_pct.toFixed(1);
+  document.getElementById('m-vol').textContent   = d.volume_m3.toFixed(2);
+  document.getElementById('m-masa').textContent  = d.mass_ton.toFixed(2);
+  document.getElementById('fb-pct').textContent  = d.fill_pct.toFixed(1) + '%';
+
+  const hopPct  = Math.min(d.fill_pct, (d.config.vol_hopper / d.config.max_volume * 100));
+  const rectPct = Math.max(0, d.fill_pct - hopPct);
+  document.getElementById('fb-rect').style.height   = rectPct.toFixed(1) + '%';
+  document.getElementById('fb-hopper').style.height = hopPct.toFixed(1) + '%';
+
+  // Zona
+  const badge = document.getElementById('zone-badge');
+  const zt    = document.getElementById('zone-text');
+  if (d.zone === 'hopper') {
+    badge.className = 'zone zone-h'; zt.textContent = 'tolva (tronco pirámide)';
+  } else {
+    badge.className = 'zone zone-r'; zt.textContent = 'rectangular';
+  }
+
+  // Capturar datos para el sistema de registros
+  lastPlane = d.plane;
+  lastRMSE  = d.plane.rmse;
+  lastNPts  = d.plane.inlier_count;
+  lastUpdateText = `✓ ${d.ts} · ${d.plane.inlier_count} pts · RMSE ${d.plane.rmse.toFixed(3)}m`;
+  const updateBadge = document.getElementById('update-badge');
+  updateBadge.style.color       = 'var(--text2)';
+  updateBadge.style.borderColor = 'var(--border)';
+  updateBadge.textContent = lastUpdateText;
+
+  // Iniciar countdown para la próxima actualización
+  if (d.publish_interval) {
+    updateCountdown(d.next_update_in || d.publish_interval, d.publish_interval);
+  }
+
+  // ── Actualizar simLevel con el nivel REAL del sensor ─────────────────────
+  simLevel = Math.max(0.05, Math.min(SILO.totalH - 0.05, d.level_m));
+
+  // ── Detectar dirección (llenando/vaciando) para el cono ──────────────────
+  const now = Date.now();
+  if (lastLiveTs > 0) {
+    const delta = simLevel - prevLevel;
+    if (Math.abs(delta) > 0.005) {
+      if (delta > 0) { fillMode = 1;  coneTarget =  1.0; }
+      else           { fillMode = -1; coneTarget = -1.0; }
+    }
+    clearTimeout(modeTimeout);
+    modeTimeout = setTimeout(() => { fillMode = 0; coneTarget = 0.0; }, 3000);
+    // (modo llenado/vaciado removido)
+  }
+  lastLiveTs = now;
+  prevLevel  = simLevel;
+
+  // ── Reconstruir geometría 3D con el nivel real ────────────────────────────
+  buildLevelIndicator(simLevel);
+  buildBridgingGeometry(simLevel);
+
+  // Nube de puntos: usar los puntos REALES del sensor si están disponibles
+  if (d.points_flat && d.points_flat.length > 5) {
+    updateCloudFromLive(d.points_flat, simLevel);
+    buildSurfaceFromPoints(d.points_flat, simLevel,
+                           d.plane.a, d.plane.b, d.plane.c);
+  } else {
+    buildCloud(simLevel);
+    buildSurface(simLevel);  // fallback a superficie simulada
+  }
+
+  // Actualizar barra de llenado y zona en el HUD
+  updateHUD();
+}
+
+function buildSurfaceFromPoints(flat, level, planeA, planeB, planeC) {
+  // Dibuja la superficie del producto usando solo la componente X del plano RANSAC.
+  // El sensor inclinado barre en el plano X-Z (de pared oeste a este),
+  // por eso la pendiente real es principalmente en X.
+  // El coeficiente Y (planeB) genera artefactos fuera del silo y se ignora.
+
+  if (surfaceMesh) {
+    scene.remove(surfaceMesh);
+    surfaceMesh.geometry.dispose();
+    surfaceMesh.material.dispose();
+    surfaceMesh = null;
+  }
+  if (!level || level < 0.1) return;
+
+  // Pendiente en X desde el plano RANSAC
+  const slopeX = (planeA !== undefined) ? planeA : 0;
+
+  // El sensor está en X=-1.19m. El punto de referencia medido físicamente
+  // está a 0.52m horizontal del sensor → X_ref = -1.19 + 0.52 = -0.67m
+  // El level_m RANSAC corresponde al nivel promedio en X=-0.67m (no en X=0).
+  // Recalculamos la referencia para que la superficie quede en la posición real.
+  const X_REF = SILO.sensorX + 0.52;  // -0.67m
+  // Z en X=0 (origen): z0 = level - slopeX * X_REF
+  const zAtOrigin = level - slopeX * X_REF;
+
+  const hw   = sideAtZ(level) / 2;
+  const GRID = 28;
+  const step = (hw * 2) / GRID;
+  const positions = [], colors = [], indices = [];
+
+  for (let j = 0; j <= GRID; j++) {
+    for (let i = 0; i <= GRID; i++) {
+      const cx = -hw + i * step;
+      const cy = -hw + j * step;
+      // Z = z0 + slopeX * cx  →  en X=X_REF da exactamente level_m
+      let z = zAtOrigin + slopeX * cx;
+      z = Math.max(0.1, Math.min(SILO.totalH - 0.01, z));
+      positions.push(cx, cy, z);
+      const t = Math.max(0, Math.min(1, (z - level + 1.0) / 2.0));
+      colors.push(0.10 + t*0.15, 0.38 + t*0.15, 0.72 - t*0.10);
+    }
+  }
+
+  for (let j = 0; j < GRID; j++) {
+    for (let i = 0; i < GRID; i++) {
+      const a2 = j * (GRID + 1) + i;
+      const b2 = a2 + 1;
+      const c2 = a2 + (GRID + 1);
+      const d2 = c2 + 1;
+      indices.push(a2, b2, d2, a2, d2, c2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute('color',    new THREE.BufferAttribute(new Float32Array(colors), 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  surfaceMesh = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.80,
+    shininess: 50,
+  }));
+  scene.add(surfaceMesh);
+}
+
+function updateCloudFromLive(flat, level) {
+  if (cloudMesh) {
+    scene.remove(cloudMesh);
+    cloudMesh.geometry.dispose();
+    cloudMesh.material.dispose();
+  }
+
+  // Los puntos ya vienen filtrados y transformados desde el servidor Python.
+  // No aplicar ningún filtro adicional aquí — el servidor ya descartó
+  // el techo y las paredes altas con ceiling_exclusion y filter_points.
+  const n = flat.length / 3;
+  if (n < 3) return;
+
+  const pos = new Float32Array(flat);
+  const col = new Float32Array(n * 3);
+  const Ht  = SILO.totalH;
+
+  for (let i = 0; i < n; i++) {
+    const z = flat[i*3+2];
+    const t = Math.max(0, Math.min(1, z / Ht));
+    col[i*3]   = 0.15 + t * 0.45;
+    col[i*3+1] = 0.62;
+    col[i*3+2] = 0.46 - t * 0.30;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color',    new THREE.BufferAttribute(col, 3));
+  cloudMesh = new THREE.Points(geo,
+    new THREE.PointsMaterial({ size: 0.10, vertexColors: true }));
+  scene.add(cloudMesh);
+}
+
+// ─── Sistema de registros de calibración ─────────────────────────────────────
+// Guarda mediciones con mesh y cálculos para calibrar futuro sensor radar.
+// Los registros se guardan en disco del PC via servidor Python (registros_calibracion.json).
+
+// Variables para capturar datos del último scan
+let lastPlane = null, lastRMSE = null, lastNPts = null;
+
+// ─── Sistema de registros — guardados en disco via servidor Python ────────────
+let registros = [];
+
+// Cargar registros existentes del servidor al iniciar
+function cargarRegistros() {
+  fetch('/api/registros')
+    .then(r => r.json())
+    .then(data => {
+      registros = data.registros || [];
+      console.log(`[Registros] Cargados ${registros.length} registros del servidor`);
+    })
+    .catch(e => console.warn('[Registros] No se pudieron cargar:', e));
+}
+
+function registrarMedicion() {
+  if (!liveMode || simLevel < 0.1) {
+    alert('Conecta el sensor en vivo antes de registrar.');
+    return;
+  }
+
+  let estado = 'estático';
+  if (fillMode === 1)       estado = 'llenando';
+  else if (fillMode === -1) estado = 'vaciando';
+
+  // Calcular distancia que mediría el radar apuntando al centro del fondo
+  // Radar en: X=-1.19, Y=0, Z=6.45m (misma posición que el LiDAR)
+  // Apunta a: X=0, Y=0, Z=0 (centro fondo tolva) — ángulo fijo ~10.4°
+  // La superficie del producto intercepta el haz en Z=level_m (aprox)
+  // Distancia radar = distancia desde sensor hasta la superficie en ese haz
+  const RADAR_X = SILO.sensorX;      // -1.19m
+  const RADAR_Z = SILO.totalH - SILO.ceilOff;  // 6.45m
+  // Vector unitario del haz: desde (RADAR_X, 0, RADAR_Z) hacia (0, 0, 0)
+  const haz_dx = 0 - RADAR_X;        // +1.19
+  const haz_dz = 0 - RADAR_Z;        // -6.45
+  const haz_len = Math.sqrt(haz_dx*haz_dx + haz_dz*haz_dz);  // 6.56m
+  const haz_ux = haz_dx / haz_len;   // dirección X normalizada
+  const haz_uz = haz_dz / haz_len;   // dirección Z normalizada
+  // Parámetro t donde el haz intersecta Z = level_m
+  // Z(t) = RADAR_Z + haz_uz * t = level_m  →  t = (level_m - RADAR_Z) / haz_uz
+  const t_intersect = (simLevel - RADAR_Z) / haz_uz;
+  const radar_dist = t_intersect > 0 ? +t_intersect.toFixed(3) : null;
+  // Distancia máxima (silo vacío, haz llega al fondo Z=0)
+  const radar_dist_max = +haz_len.toFixed(3);  // ≈ 6.56m
+
+  const registro = {
+    id:        Date.now(),
+    ts:        new Date().toLocaleString('es-CL'),
+    estado,
+    level_m:   +simLevel.toFixed(3),
+    fill_pct:  +(simLevel / SILO.totalH * 100).toFixed(1),
+    volume_m3: +volAt(simLevel).toFixed(3),
+    mass_ton:  +(volAt(simLevel) * density / 1000).toFixed(2),
+    rmse:      lastRMSE || null,
+    n_pts:     lastNPts || null,
+    // Distancia simulada del futuro sensor radar
+    radar_dist_m:     radar_dist,      // distancia al producto en ese nivel
+    radar_dist_max_m: radar_dist_max,  // distancia máxima (silo vacío = 6.56m)
+    radar_angulo_deg: +(Math.atan2(Math.abs(RADAR_X), RADAR_Z) * 180/Math.PI).toFixed(1),
+    plane: lastPlane ? {
+      a: +lastPlane.a.toFixed(5),
+      b: +lastPlane.b.toFixed(5),
+      c: +lastPlane.c.toFixed(5),
+    } : null,
+    notas: '',
+  };
+
+  const nota = prompt(
+    `Registrando nivel ${registro.level_m}m (${registro.fill_pct}%) — ${estado}\n\n` +
+    'Nota (ej: "inicio vaciado", "silo lleno"):',
+    ''
+  );
+  if (nota === null) return;
+  registro.notas = nota;
+
+  // Guardar en servidor (disco del PC)
+  fetch('/api/registros', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(registro)
+  })
+  .then(r => r.json())
+  .then(data => {
+    registros.push(registro);
+    const btn = document.getElementById('btn-registrar');
+    btn.textContent = `✓ Guardado (#${data.total})`;
+    btn.style.background = 'rgba(14,158,90,0.3)';
+    setTimeout(() => {
+      btn.textContent = '⊡ Registrar';
+      btn.style.background = 'rgba(14,158,90,0.12)';
+    }, 2500);
+    actualizarListaRegistros();
+    console.log(`[Registros] Guardado en disco. Total: ${data.total}`);
+  })
+  .catch(e => {
+    alert('Error guardando en servidor: ' + e);
+  });
+}
+
+function verRegistros() {
+  // Recargar desde servidor antes de mostrar
+  cargarRegistros();
+  setTimeout(() => {
+    actualizarListaRegistros();
+    const p = document.getElementById('panel-registros');
+    p.style.display = p.style.display === 'none' ? 'block' : 'none';
+  }, 300);
+}
+
+function actualizarListaRegistros() {
+  const lista = document.getElementById('lista-registros');
+  if (registros.length === 0) {
+    lista.innerHTML = '<em style="color:var(--text2)">Sin registros aún. Presiona ⊡ Registrar para guardar.</em>';
+    return;
+  }
+  const rows = [...registros].reverse().map((r, i) => {
+    const estadoColor = r.estado === 'llenando' ? '#0e9e5a'
+                      : r.estado === 'vaciando' ? '#c87800' : 'var(--text2)';
+    return `
+    <div style="border:.5px solid var(--border);border-radius:6px;padding:10px;
+                margin-bottom:8px;background:var(--bg2)">
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+        <span style="color:var(--text0);font-weight:600">#${registros.length-i} · ${r.ts}</span>
+        <span style="color:${estadoColor}">${r.estado}</span>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:4px;margin-bottom:6px">
+        <div><div style="color:var(--text2)">Nivel</div><div style="color:#4a9eff">${r.level_m}m</div></div>
+        <div><div style="color:var(--text2)">Llenado</div><div style="color:#4a9eff">${r.fill_pct}%</div></div>
+        <div><div style="color:var(--text2)">Volumen</div><div style="color:#f0a030">${r.volume_m3}m³</div></div>
+        <div><div style="color:var(--text2)">Masa</div><div style="color:#0e9e5a">${r.mass_ton}t</div></div>
+      </div>
+      ${r.plane ? `<div style="color:var(--text2)">Plano: Z=${r.plane.a}·X + ${r.plane.b}·Y + ${r.plane.c}</div>` : ''}
+      ${r.rmse  ? `<div style="color:var(--text2)">RMSE: ${r.rmse}m · ${r.n_pts} pts</div>` : ''}
+      ${r.radar_dist_m ? `<div style="color:#a78bfa">📡 Radar simulado: ${r.radar_dist_m}m (máx ${r.radar_dist_max_m}m, ángulo ${r.radar_angulo_deg}°)</div>` : ''}
+      ${r.notas ? `<div style="color:var(--text1);margin-top:4px">📝 ${r.notas}</div>` : ''}
+      <button onclick="eliminarRegistro(${r.id})"
+              style="margin-top:6px;padding:2px 8px;font-size:9px;background:none;
+                     border:.5px solid var(--border);border-radius:3px;
+                     color:var(--text2);cursor:pointer">✕ Eliminar</button>
+    </div>`;
+  }).join('');
+  lista.innerHTML = `<div style="color:var(--text2);margin-bottom:10px">
+    ${registros.length} registro${registros.length!==1?'s':''} · archivo: registros_calibracion.json
+  </div>` + rows;
+}
+
+function eliminarRegistro(id) {
+  fetch(`/api/registros/${id}`, { method: 'DELETE' })
+    .then(() => {
+      registros = registros.filter(r => r.id !== id);
+      actualizarListaRegistros();
+    });
+}
+
+function exportarRegistros() {
+  window.open('/api/registros/exportar', '_blank');
+}
+let countdownTimer   = null;
+let lastUpdateText   = '—';
+let waitingForData   = false;  // true cuando countdown llegó a 0 esperando datos
+let waitingStartTime = 0;
+
+function updateCountdown(secondsLeft, totalInterval) {
+  clearInterval(countdownTimer);
+  waitingForData = false;
+  let secs = Math.max(0, Math.round(secondsLeft));
+
+  function tick() {
+    const b = document.getElementById('update-badge');
+    if (secs <= 0) {
+      // Llegamos a 0 — marcar como esperando datos
+      if (!waitingForData) {
+        waitingForData   = true;
+        waitingStartTime = Date.now();
+      }
+      const waiting = Math.round((Date.now() - waitingStartTime) / 1000);
+      b.style.color       = '#0e9e5a';
+      b.style.borderColor = '#0e9e5a';
+      if (waiting < 30) {
+        b.textContent = lastUpdateText + ` · ⟳ actualizando... (${waiting}s)`;
+      } else {
+        // Si pasan 30s sin datos, reiniciar countdown automáticamente
+        b.textContent = lastUpdateText + ' · ⚠ sin respuesta — reintentando';
+        b.style.color = '#c87800';
+        clearInterval(countdownTimer);
+        // Reintentar después de 5s
+        setTimeout(() => updateCountdown(totalInterval, totalInterval), 5000);
+      }
+      return;
+    }
+    b.style.color       = secs <= 10 ? '#0e9e5a' : 'var(--text2)';
+    b.style.borderColor = secs <= 10 ? '#0e9e5a' : 'var(--border)';
+    b.textContent = `${lastUpdateText} · próx. ${secs}s`;
+    secs--;
+  }
+
+  tick();
+  countdownTimer = setInterval(tick, 1000);
+}
+document.getElementById('sl-dens').value  = density;
+document.getElementById('sl-dens-val').textContent = density + ' kg/m³';
+prevLevel = simLevel;
+rebuild();
+animate();
+
+// Auto-conectar si se está sirviendo desde el servidor Python
+if (location.protocol !== 'file:') {
+  console.log('[Init] Servidor Python detectado — iniciando modo en vivo');
+  cargarRegistros();  // cargar registros guardados en disco
+  startLive();
+}
+</script>
+</body>
+</html>
